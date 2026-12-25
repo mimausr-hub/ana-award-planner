@@ -162,3 +162,73 @@ test('duplicate observations cannot multiply a route or displace a stronger obse
     assert.ok(routes[0].legs.every((l, i) => l === legs[i]));
   }
 });
+test('all seven exact Japanese airports work independently; destination defaults to origin', () => {
+  const { japan, airports } = ctx.window.RTW_ENGINE;
+  assert.equal(japan.join(' '), 'KIX HND NRT NGO FUK CTS OKA');
+  assert.equal(airports('TYO').join(','), 'HND,NRT');
+  assert.equal(airports('ITM').length, 0);
+  for (const origin of japan) {
+    const legs = trip();
+    legs[0].o = origin;
+    legs[7].d = origin;
+    assert.equal(airports(origin).join(','), origin);
+    assert.equal(plan(legs, { origin }).length, 1, origin);
+    assert.equal(plan(legs).length, Number(origin === 'KIX'));
+    legs[7].d = 'CTS';
+    assert.equal(plan(legs, { origin, destination: 'CTS' }).length, 1);
+    assert.equal(plan(legs, { origin, destination: 'ITM' }).length, 0);
+    assert.equal(plan(legs, { origin: 'ITM', destination: 'CTS' }).length, 0);
+  }
+});
+test('TYO allows either airport as a trip endpoint, but exact airport filters do not', () => {
+  const legs = trip();
+  legs[0].o = 'NRT';
+  legs[7].d = 'HND';
+  assert.equal(plan(legs, { origin: 'TYO' }).length, 1);
+  assert.equal(plan(legs, { origin: 'HND' }).length, 0);
+  assert.equal(plan(legs, { origin: 'NRT' }).length, 0);
+  assert.equal(plan(legs, { origin: 'NRT', destination: 'HND' }).length, 1);
+  assert.equal(plan(legs, { origin: 'TYO', destination: 'NRT' }).length, 0);
+});
+test('both directions may use real JL domestic services via HND, never across Tokyo airports', () => {
+  const legs = [
+    { ...leg('JL1', 'FUK', 'HND', 560, 8, '14:30', '16:00'), cabin: 'Y' },
+    leg('QR1', 'HND', 'DOH', 5100, 8, '22:00', '04:30', '351', 1),
+    ...trip().slice(3, 5),
+    leg('JL2', 'JFK', 'HND', 6700, 25, '10:00', '13:00', '351', 1),
+    { ...leg('JL3', 'HND', 'OKA', 980, 26, '15:00', '17:30'), cabin: 'Y' }
+  ];
+  const opt = { origin: 'FUK', destination: 'OKA' };
+  const routes = plan(legs, opt);
+  assert.equal(routes.length, 1);
+  assert.equal(routes[0].legs.length, 6);
+  assert.equal(routes[0].cities.join(','), 'AMS,LHR,JFK');
+  assert.equal(routes[0].miles, 19940);
+  assert.equal(routes[0].cost, 120000);
+  assert.equal(plan(legs, { origin: 'HND', destination: 'HND' })[0].legs.length, 4);
+  assert.equal(plan(legs, { origin: 'FUK', destination: 'TYO' })[0].legs.length, 5);
+  assert.equal(plan(legs, { origin: 'TYO', destination: 'OKA' })[0].legs.length, 5);
+  for (const [i, patch] of [
+    [0, { d: 'NRT' }], [1, { o: 'NRT' }], [4, { d: 'NRT' }], [5, { o: 'NRT' }],
+    [5, { fn: 'CX1' }], [4, { cabin: 'Y' }], [5, { dep: at(26, '14:59') }]
+  ]) {
+    const other = legs.map((l, index) => i === index ? { ...l, ...patch } : l);
+    assert.equal(plan(other, opt).length, 0, JSON.stringify(patch));
+  }
+  // 羽田で往路の国内線を復路の国内線に直接つなぐ短絡を防ぐ。
+  assert.equal(plan([legs[0], { ...legs[5], date: legs[0].date, dep: at(8, '19:00'), arr: at(8, '21:00') }],
+    { ...opt, requireQsuite: false }).length, 0);
+  legs[5] = leg('JL3', 'HND', 'OKA', 980, 27, '13:00', '15:30');
+  assert.equal(plan(legs, opt).length, 0);
+  legs[5].dep = at(27, '12:59');
+  assert.equal(plan(legs, opt).length, 1);
+});
+test('optional generic mode relaxes only Qsuite, still requires a complete flight chain and any pinned leg', () => {
+  const legs = trip();
+  legs[2].fn = 'JL2';
+  legs[3].fn = 'BA3';
+  assert.equal(plan(legs).length, 0);
+  assert.equal(plan(legs, { requireQsuite: false, anchor: key(legs[2]) })[0].strong, 0);
+  assert.equal(plan(legs, { requireQsuite: false, anchor: 'QR1|2027-06-09|ICN|DOH' }).length, 0);
+  assert.equal(plan(legs.filter(l => l.o !== 'DOH'), { requireQsuite: false }).length, 0);
+});

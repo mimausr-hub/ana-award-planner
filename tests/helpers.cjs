@@ -15,7 +15,7 @@ function app(hash = '', search = '', nowMs = null) {
     fetch: async (url,opts)=> {requests.push({url,opts}); return {ok:true,json:async()=>({ok:false,hasKey:false})};}
   });
   ctx.window = ctx; ctx.addEventListener=()=>{};
-  for (const file of ['data.js','holidays.js','evidence.js','rtw-engine.js','rtw-search.js','rtw-ui.js']) vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),ctx);
+  for (const file of ['data.js','holidays.js','evidence.js','jal-quality.js','jal-discover.js','jal-ui.js','rtw-engine.js','rtw-search.js','rtw-ui.js']) vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),ctx);
   const source=fs.readFileSync(path.join(root,'app.js'),'utf8').replace(/\}\)\(\);\s*$/, 'window.testing={state:S,live:LIVE,liveSearch,renderSettings,proxyBase,proxyHeaders,buildGroup,tripsFrom,pairLegs,tripleLegs,confidence,anaRuleFilter,anaAllowedLeg,seasonOf,quickAnalysis,candidateMiles,renderQuick,renderGroup};})();');
   vm.runInContext(source,ctx); return {ctx,requests,node};
 }

@@ -3,20 +3,21 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <title>ANA特典航空券プランナー</title>
-  <meta name="description" content="ANA特典航空券の候補を他社の空席観測から探す。提供元別の席数・観測時刻・探すコツを見ながらANA公式で照合。">
+  <title>ANA・JAL 特典航空券プランナー</title>
+  <meta name="description" content="ANA・JALの特典航空券候補を日付と都市で比較。周辺都市や世界一周の候補を探して各社の公式サイトで照合。">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#0f766e">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon.svg">
-  <link rel="stylesheet" href="style.css?v=54">
+  <link rel="stylesheet" href="style.css?v=55">
+  <link rel="stylesheet" href="jal.css?v=55">
 </head>
 <body>
   <header>
     <div class="hwrap">
       <div class="brand">
-        <h1><img src="icon.svg" alt="" class="logo">ANA特典航空券プランナー</h1>
+        <h1><img src="icon.svg" alt="" class="logo"><span id="brandText">ANA・JAL 特典航空券プランナー</span></h1>
         <button class="helpbtn" id="helpToggle" type="button">説明を表示</button>
       </div>
       <nav class="tabs" id="tabs"></nav>
@@ -25,14 +26,17 @@
   <main id="app"></main>
   <footer>
     空席は seats.aero のキャッシュ（観測時刻は便・提供元ごとに異なります）で、ANA会員だけに開放される枠は含まれません。ANA・JAL各社の公式サイトで空席と必要マイルをご確認ください。<br>
-    航空会社非公式の個人向けツールです。予約・発券は行いません。<br><a href="#settings">接続設定</a> · <a href="https://www.ana.co.jp/ja/jp/guide/amc/award/" target="_blank" rel="noopener noreferrer">ANA公式の特典航空券</a>
+    航空会社非公式の個人向けツールです。予約・発券は行いません。<br><a href="#settings">接続設定</a> · <a href="https://www.ana.co.jp/ja/jp/guide/amc/award/" target="_blank" rel="noopener noreferrer">ANA公式の特典航空券</a> · <a href="https://www.jal.co.jp/jp/ja/jalmile/use/partner_air/oneworld/" target="_blank" rel="noopener noreferrer">JAL公式の特典航空券</a>
   </footer>
-  <script src="data.js?v=54"></script>
-  <script src="holidays.js?v=54"></script>
-  <script src="evidence.js?v=54"></script>
-  <script src="rtw-engine.js?v=54"></script>
-  <script src="rtw-search.js?v=54"></script>
-  <script src="rtw-ui.js?v=54"></script>
-  <script src="app.js?v=54"></script>
+  <script src="data.js?v=55"></script>
+  <script src="holidays.js?v=55"></script>
+  <script src="evidence.js?v=55"></script>
+  <script src="jal-quality.js?v=55"></script>
+  <script src="jal-discover.js?v=55"></script>
+  <script src="jal-ui.js?v=55"></script>
+  <script src="rtw-engine.js?v=55"></script>
+  <script src="rtw-search.js?v=55"></script>
+  <script src="rtw-ui.js?v=55"></script>
+  <script src="app.js?v=55"></script>
 </body>
 </html>

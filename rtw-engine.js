@@ -1,4 +1,4 @@
-/* KIX → アジア（0～2都市） → DOH → 欧州 → 北米（1～3都市） → KIX
+/* 日本 → アジア（0～2都市） → DOH → 欧州 → 北米（1～3都市） → 日本
  * 呼び出し側で空席の提供元、鮮度、人数、対象日を確認済みの直行便だけを渡す。
  * 各便・区間数ごとに上位、最短距離、出発日が遅い経路を残す限定探索。
  * 空席保証・機材確約・全組み合わせの網羅やJAL公式の運賃計算は行わない。
@@ -9,7 +9,9 @@
   const asia = words('ICN PUS HKG TPE KHH PVG PEK PKX CAN SZX HGH CKG CTU TFU XMN MNL CRK CEB BKK HKT CNX KUL SIN CGK DPS HAN SGN DAD PNH KTI DEL BOM BLR HYD MAA CCU COK CMB KTM DAC MLE');
   const europe = words('LHR LGW MAN EDI DUB BHX AMS BRU CDG ORY NCE LYS FRA MUC DUS BER HAM VIE ZRH GVA BSL MXP LIN VCE FCO BLQ MAD BCN LIS AGP ATH WAW PRG BUD HEL ARN CPH OSL IST SAW BEG ZAG SOF OTP');
   const america = words('SEA PDX SFO SJC OAK LAX SAN ONT HNL OGG KOA LIH LAS ANC PHX DEN DFW IAH AUS ORD MSP DTW PHL MIA MCO CLT ATL IAD DCA BWI BOS JFK EWR LGA YVR YUL YYZ YYC YEG');
-  const zone = new Map([['KIX', 0], ['HND', 1], ['DOH', 2]]);
+  const japan = words('KIX HND NRT NGO FUK CTS OKA');
+  const airports = code => code === 'TYO' ? ['HND', 'NRT'] : japan.includes(code) ? [code] : [];
+  const zone = new Map([['DOH', 2]]);
   for (const [i, airports] of [[1, asia], [3, europe], [4, america]]) {
     for (const a of airports) zone.set(a, i);
   }
@@ -25,7 +27,7 @@
     return '';
   }
 
-  // 末尾が Z でも空港の壁時計。同一空港の乗継と関空発着の日数を比較。
+  // 末尾が Z でも空港の壁時計。同一空港の乗継と日本発着の日数を比較。
   const DAY = 1440;
   function minute(s) {
     if (!/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d/.test(s)) return NaN;
@@ -41,8 +43,9 @@
     }
     return lo;
   }
+  const alaska = p => (p.f.from === 5 ? p.prev.f : p.f).carrier === 'AS';
   const rank = (a, b) => b.strong - a.strong || b.visits - a.visits || a.refs - b.refs ||
-    Number(b.f.carrier === 'AS') - Number(a.f.carrier === 'AS') ||
+    Number(alaska(b)) - Number(alaska(a)) ||
     a.miles - b.miles || b.start - a.start;
   function result(node) {
     const legs = [], cities = [];
@@ -62,23 +65,36 @@
       days: node.f.end - node.start + 1, ground, strong: node.strong };
   }
 
-  function plan(legs, { maxDays = 35, allowMixedEquipment = false, limit = 12, anchor = '' } = {}) {
+  function plan(legs, { origin = 'KIX', destination = origin, maxDays = 35, requireQsuite = true,
+    allowMixedEquipment = false, limit = 12, anchor = '' } = {}) {
     if (!Array.isArray(legs) || !(maxDays >= 1 && maxDays <= 366) || !(limit >= 1)) return [];
+    const starts = airports(origin), ends = airports(destination);
+    if (!starts.length || !ends.length) return [];
     const carriers = new Set(window.AWARD_DATA.owCodes.concat('UL'));
     const schedules = new Map();
     const anchorIn = anchor.endsWith('|DOH');
     for (const leg of legs) {
       const { o, d, fn, dist, cabin } = leg;
-      const from = zone.get(o), to = zone.get(d), carrier = String(fn).slice(0, 2);
-      if (!['01', '02', '11', '12', '23', '34', '44', '40'].includes('' + from + to)) continue;
-      // 日本国内線の例外はJAL関空→羽田でドーハ行きに同一空港乗継する場合のみ。
-      if (d === 'HND' && (o !== 'KIX' || carrier !== 'JL')) continue;
-      if (o === 'HND' && d !== 'DOH') continue;
-      if (cabin !== 'C' && !(d === 'HND' && cabin === 'Y')) continue;
+      const carrier = String(fn).slice(0, 2);
+      let from = zone.get(o), to = zone.get(d);
+      // 0 日本発着、1 アジアまたは往路の羽田、5 復路の羽田。
+      // 国内は往復各1便まで。羽田乗継と東京発着は別に扱い、空港移動は補わない。
+      const domestic = japan.includes(o) && japan.includes(d);
+      if (domestic) {
+        if (carrier !== 'JL') continue;
+        if (starts.includes(o) && d === 'HND') { from = 0; to = 1; }
+        else if (o === 'HND' && ends.includes(d)) { from = 5; to = 0; }
+        else continue;
+      } else if (starts.includes(o)) from = 0;
+      else if (ends.includes(d)) to = 0;
+      else if (o === 'HND' && d === 'DOH') from = 1;
+      else if (d === 'HND') to = 5;
+      if (!['01', '02', '11', '12', '23', '34', '44', '40', '45', '50'].includes('' + from + to)) continue;
+      if (cabin !== 'C' && !(domestic && cabin === 'Y')) continue;
       if (!carriers.has(carrier) || !(Number.isFinite(dist) && dist > 0) || city(o) === city(d)) continue;
       const eq = equipment(leg);
       if (anchor && (anchorIn ? d === 'DOH' : o === 'DOH') &&
-          (key(leg) !== anchor || !(eq === 'strong' || (allowMixedEquipment && eq === 'mixed')))) continue;
+          (key(leg) !== anchor || (requireQsuite && !(eq === 'strong' || (allowMixedEquipment && eq === 'mixed'))))) continue;
       const dep = minute(leg.dep), arr = minute(leg.arr);
       if (!Number.isFinite(dep + arr) || leg.date !== leg.dep.slice(0, 10) || arr < dep - 6 * 60 || arr > dep + 48 * 60) continue;
       const id = [key(leg), dep, arr].join('|');
@@ -89,7 +105,7 @@
         strong: Number(eq === 'strong'), mixed: !!allowMixedEquipment && eq === 'mixed', city: city(d), origin: city(o) });
     }
     const flights = [...schedules.values()];
-    if (!flights.some(f => f.to === 0) || !flights.some(f => f.strong || f.mixed)) return [];
+    if (!flights.some(f => f.to === 0) || (requireQsuite && !flights.some(f => f.strong || f.mixed))) return [];
     let frontier = flights.filter(f => f.from === 0).map(f => ({
       f, start: f.start, miles: f.leg.dist, visits: 0, stops: 0, strong: f.strong,
       mixed: f.mixed, refs: f.ref, north: 0, multi: false, prev: null
@@ -115,12 +131,12 @@
         for (let j = upperBound(list, f.dep - 120) - 1; j >= 0; j--) {
           const p = list[j];
           if (p.f.end < earliest) break;
-          if (p.start < earliest || p.miles + f.leg.dist > 25000) continue;
+          if (p.f.to !== f.from || p.start < earliest || p.miles + f.leg.dist > 25000) continue;
           const gap = f.dep - p.f.arr, stop = gap >= DAY, surface = p.f.leg.d !== f.leg.o;
           if (surface && (!stop || p.f.city === f.origin)) continue;
           if (f.leg.o === 'HND' && gap >= DAY) continue;
           if (p.f.from === 3 && gap < 180) continue; // 北米到着後の入国・乗継に余裕を取る
-          if (f.to === 3 && !(p.strong || f.strong || p.mixed || f.mixed)) continue;
+          if (requireQsuite && f.to === 3 && !(p.strong || f.strong || p.mixed || f.mixed)) continue;
           if (f.to === 4 && (p.north >= 3 || (p.north >= 2 && p.prev.f.city === f.city))) continue;
           const multi = p.multi || p.f.carrier !== f.carrier;
           if (!f.to && !multi) continue;
@@ -143,5 +159,5 @@
     }
     return complete.sort(rank).slice(0, limit).map(result).filter(Boolean);
   }
-  window.RTW_ENGINE = { plan, key, equipment, asia, europe, america };
+  window.RTW_ENGINE = { plan, key, equipment, japan, airports, asia, europe, america };
 })();

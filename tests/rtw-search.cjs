@@ -95,3 +95,66 @@ test('production deep link respects the existing login and opens the correct tab
   node('tabs').listeners.click({target:{closest(){return {dataset:{tab:'quick'}};}}});
   assert.match(node('app').innerHTML,/どこへ、いつ/);
 });
+test('scan limits Japanese gateways to the selected origin or a valid Haneda connection',async()=>{
+  for(const [origin,expected] of Object.entries({
+    KIX:'KIX,HND',FUK:'FUK,HND',NGO:'NGO,HND',CTS:'CTS,HND',OKA:'OKA,HND',
+    HND:'HND',NRT:'NRT',TYO:'HND,NRT'
+  })) {
+    const requests=[];
+    await Q.scan(async p=>{requests.push(p);return {data:[]};},date,date,()=>{},{},()=>{},{origin});
+    const ports=requests[0].origin_airport;
+    assert.equal(ports,Q.asiaFor(origin)); assert.ok(ports.split(',').includes('HKG'));
+    assert.equal(ports.split(',').filter(a=>ctx.RTW_ENGINE.japan.includes(a)).join(','),expected);
+    assert.equal(requests.length,2);
+  }
+  let calls=0;
+  await assert.rejects(Q.scan(async()=>{calls++;},date,date,()=>{},{},()=>{},{origin:'XXX'}),/空港/);
+  assert.equal(calls,0);
+});
+const collectLegs=async(options,anchor=sample(),returnViaHND=false)=>{
+  const req=[];
+  await Q.connect(async p=>{
+    req.push(p);
+    if (returnViaHND && p.origin_airport===Q.pacific) {
+      const flight=input('qantas',2,['787']);
+      flight.Route={OriginAirport:'ORD',DestinationAirport:'HND',Distance:6200};
+      flight.AvailabilityTrips[0].FlightNumbers='JL9990';
+      return {data:[flight]};
+    }
+    return {data:[]};
+  },anchor,35,'2027-06-01','2027-07-15',()=>{},{},()=>{},options);
+  return req;
+};
+test('Tokyo destinations include Atlantic and Pacific gateways without HND–NRT positioning',async()=>{
+  const req=await collectLegs({origin:'NRT',destination:'TYO',inbound:[]});
+  const home=req.find(p=>p.origin_airport===Q.pacific);
+  for (const a of ['SEA','HNL','SFO','ORD','DFW','JFK','YVR','BOS']) assert.ok(home.origin_airport.split(',').includes(a));
+  assert.equal(home.destination_airport,'HND,NRT');
+  assert.equal(req.find(p=>p.sources==='alaska').destination_airport,'HND,NRT');
+  assert.ok(req.some(p=>p.origin_airport==='NRT' && p.destination_airport.includes('KUL')));
+  assert.ok(req.every(p=>p.cabins==='business' && !p.destination_airport.includes('KIX')));
+  const direct=await collectLegs({origin:'TYO',destination:'NRT'},{...sample(),o:'HND',d:'DOH'});
+  assert.equal(direct.length,4); assert.equal(direct[0].destination_airport,'NRT');
+  await assert.rejects(collectLegs({origin:'NRT'},{...sample(),o:'HND',d:'DOH'}),/出発地/);
+});
+test('regional domestic feeders on both sides are conditional on matching Haneda observations',async()=>{
+  const inbound=[{...sample(),o:'HND',d:'DOH'}];
+  const req=await collectLegs({origin:'CTS',destination:'FUK',inbound},sample(),true);
+  assert.equal(req[0].destination_airport,'FUK,HND');
+  assert.ok(req.some(p=>p.origin_airport==='CTS' && p.destination_airport==='HND' && p.cabins.includes('economy')));
+  assert.ok(req.some(p=>p.origin_airport==='HND' && p.destination_airport==='FUK' && p.cabins.includes('economy')));
+  assert.ok(req.some(p=>p.origin_airport.includes('PHX') && p.destination_airport.includes('ORD')));
+  const skipped=await collectLegs({origin:'CTS',destination:'FUK',inbound:[]});
+  assert.ok(skipped.every(p=>p.cabins==='business'));
+  assert.equal(skipped.length,6);
+});
+test('only domestic JL flights allow economy, only AS business returning from North America may use AS observations',()=>{
+  const local={...sample('american'),o:'NGO',d:'HND',fn:'JL9990',cabin:'Y'};
+  const back={...sample('alaska'),o:'SEA',d:'NRT',fn:'AS9990'};
+  assert.equal(Q.eligible([local,{...local,o:'HND',d:'CTS'}],24).length,2);
+  assert.equal(Q.eligible([{...local,fn:'NH9990'},{...local,o:'NRT'},{...local,o:'LAX'}],24).length,0);
+  assert.equal(Q.eligible([back],24).length,0);
+  assert.ok(Q.isReturn(back));
+  assert.equal(Q.eligible([back],24,true)[0].referenceOnly,true);
+  assert.equal(Q.eligible([{...back,d:'SFO'},{...back,o:'SIN'},{...back,cabin:'Y'}],24,true).length,0);
+});

@@ -13,7 +13,7 @@
     settings: {}, chartOverride: null
   });
   let S = load();
-  if (!['quick', 'rtw', 'tips'].includes(S.tab)) S.tab = 'quick'; // 旧版のタブ名が残っていたら戻す
+  if (!['quick', 'jal', 'rtw', 'tips'].includes(S.tab)) S.tab = 'quick'; // 旧版のタブ名が残っていたら戻す
   if (S.settings.authVersion !== 2) { delete S.settings.proxyToken; delete S.settings.seatsKey; S.settings.authVersion = 2; save(); }
   S._cal = null; // カレンダーの開閉状態は再読込で閉じる
   function load() {
@@ -822,23 +822,32 @@
   const needsLogin = () => !isLocalHost && !(proxyInfo && proxyInfo.ok && proxyInfo.hasKey && proxyInfo.mode === 'shared');
   function renderLogin() {
     return `<section class="card login-card"><img class="login-icon" src="icon.svg" alt=""><h2>合言葉を入力してください</h2>
-      <p class="muted">ANA特典航空券プランナーへようこそ。<br>管理者から届いた合言葉で、空席検索を始められます。</p>
+      <p class="muted">ANA・JAL 特典航空券プランナーへようこそ。<br>管理者から届いた合言葉で、空席検索を始められます。</p>
       <form id="loginForm"><label class="f">合言葉<input id="loginToken" type="password" autocomplete="off" required maxlength="200" placeholder="合言葉" ${loginBusy ? 'disabled' : ''}></label>
       <p class="muted">APIキーではありません。合言葉はURLに含まれません。このブラウザに保存され、次回から自動で確認します。</p>
       <button class="btn primary" type="submit" ${loginBusy ? 'disabled' : ''}>${loginBusy ? '確認中…' : 'はじめる'}</button></form>
       <div role="alert" aria-live="polite">${loginError ? msg('err', loginError) : ''}${flashMsg ? msg('info', flashMsg) : ''}</div></section>`;
   }
   // ---------- render ----------
-  const TABS = [['quick', '探す'], ['rtw', 'JAL世界一周'], ['tips', '設定']];
+  const TABS = [['quick', 'ANAで探す'], ['jal', 'JALで探す'], ['rtw', 'JAL世界一周'], ['tips', '設定']];
+  const jalRequest = params => { countApiCall(); return apiFetchOnce(new URLSearchParams(params).toString()); };
   const rtw = window.RTW_UI.create({
     esc, todayISO, apiStatus, name: a => n(cityOfAp(a)), render: () => { if (S.tab === 'rtw') render(); },
-    request: params => { countApiCall(); return apiFetchOnce(new URLSearchParams(params).toString()); }
+    request: jalRequest
+  });
+  const jal = window.JAL_UI.create({
+    esc, todayISO, apiStatus, request:jalRequest, memo:rtw.memo, render:()=>{ if (S.tab==='jal') render(); }
   });
   function render() {
+    const isJal = S.tab === 'jal' || S.tab === 'rtw';
+    document.body.classList.toggle('jal-mode',isJal);
+    document.getElementById('brandText').textContent=(isJal?'JAL':S.tab==='quick'?'ANA':'ANA・JAL')+' 特典航空券プランナー';
+    document.querySelector?.('meta[name=theme-color]')?.setAttribute('content',isJal?'#8e0b2e':'#0f766e');
+    document.getElementById('helpToggle').hidden=isJal;
     const tabs = needsLogin() ? [] : TABS;
     document.getElementById('tabs').innerHTML = tabs.map(([k, l]) => `<button data-tab="${k}" class="${S.tab === k ? 'active' : ''}">${l}</button>`).join('');
     const app = document.getElementById('app');
-    app.innerHTML = needsLogin() ? renderLogin() : ({ quick: renderQuick, rtw: rtw.view, tips: renderSettings }[S.tab] || renderQuick)();
+    app.innerHTML = needsLogin() ? renderLogin() : ({ quick: renderQuick, jal: jal.view, rtw: rtw.view, tips: renderSettings }[S.tab] || renderQuick)();
     if (LIVE.status === 'running') app.querySelectorAll('input, select, button').forEach(el => { el.disabled = true; });
   }
 
@@ -846,11 +855,14 @@
   function applyHelp() { document.body.classList.toggle('showhelp', !!S.settings.showHelp); if (helpBtn) { helpBtn.textContent = S.settings.showHelp ? '説明を隠す' : '説明を表示'; helpBtn.classList.toggle('on', !!S.settings.showHelp); } }
   if (helpBtn) helpBtn.addEventListener('click', () => { S.settings.showHelp = !S.settings.showHelp; save(); applyHelp(); });
   applyHelp();
-  document.getElementById('tabs').addEventListener('click', e => { const b = e.target.closest('button[data-tab]'); if (!b) return; S.tab = b.dataset.tab; save(); history.replaceState(null, '', location.pathname + (S.tab === 'tips' ? '#settings' : S.tab === 'rtw' ? '#rtw' : '')); render(); });
+  document.getElementById('tabs').addEventListener('click', e => { const b = e.target.closest('button[data-tab]'); if (!b) return; S.tab = b.dataset.tab; window.scrollTo?.(0,0); save(); history.replaceState(null, '', location.pathname + (S.tab === 'tips' ? '#settings' : S.tab === 'rtw' ? '#rtw' : S.tab === 'jal' ? '#jal' : '')); render(); });
   const app = document.getElementById('app');
+  app.addEventListener('input',e=>{ if(e.target.dataset.jd) jal.input(e.target); });
+  app.addEventListener('focusin',e=>{ if(e.target.dataset.jd && e.target.type==='text') e.target.select(); });
   app.addEventListener('change', e => {
     flashMsg = null;
-    if (e.target.dataset.rtw) { rtw.change(e.target); return; }
+    if(e.target.dataset.rtw) { rtw.change(e.target); if (S.tab==='jal') render(); return; }
+    if(e.target.dataset.jd) return;
     const k = e.target.dataset.k; if (!k) return;
     let val = e.target.value;
     if (e.target.type === 'number') val = Math.max(Number(e.target.min), Math.min(Number(e.target.max), Math.round(Number(val) || Number(e.target.min))));
@@ -859,6 +871,7 @@
     if (k === 'settings.proxyUrl' || k === 'settings.proxyToken' || k === 'settings.seatsKey') probeProxy().then(() => render());
   });
   app.addEventListener('click', e => {
+    const discovery = e.target.closest('[data-discover]'); if(discovery){jal.click(discovery.dataset);return;}
     const action = e.target.closest('[data-world]'); if (action) { rtw.click(action.dataset); return; }
     const b = e.target.closest('[data-act]'); if (!b) return;
     flashMsg = null;
@@ -871,10 +884,10 @@
     if (act.startsWith('calclear:')) { const key = act.slice(9); delete S.dates[key]; LIVE.results = null; LIVE.status = 'idle'; LIVE.log = []; S._cal = null; save(); render(); return; }
     if (act === 'saveChart') { const m = document.getElementById('chartMsg'); try { const o = JSON.parse(document.getElementById('chartJson').value); if (!o.partnerChart || !o.anaChart) throw new Error('partnerChart と anaChart が必要です'); o.rulesVersion = 2; o.partnerCityOverride = o.partnerCityOverride || {}; o.anaSeasons = o.anaSeasons || D.anaSeasons; o.anaFuel = o.anaFuel || D.anaFuel; o.jalChart = o.jalChart || D.jalChart; S.chartOverride = o; save(); m.innerHTML = msg('ok', '保存しました。'); } catch (err) { m.innerHTML = msg('err', 'JSONエラー: ' + err.message); } }
     if (act === 'openSettings') { S.tab = 'tips'; history.replaceState(null, '', location.pathname + '#settings'); save(); render(); return; }
-    if (act === 'forgetConnection') { rtw.clear(); loginError = ''; loginBusy = false; delete S.settings.proxyToken; delete S.settings.seatsKey; proxyInfo = null; LIVE.cache = { out: null, ret: null }; save(); render(); return; }
+    if (act === 'forgetConnection') { rtw.clear(); jal.clear(); loginError = ''; loginBusy = false; delete S.settings.proxyToken; delete S.settings.seatsKey; proxyInfo = null; LIVE.cache = { out: null, ret: null }; save(); render(); return; }
     if (act === 'copyShare') { const url = location.origin + location.pathname; (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(() => { b.textContent = 'コピーしました'; }).catch(() => { window.prompt('このURLをコピーしてください', url); }); return; }
     if (act === 'resetChart') { S.chartOverride = null; save(); render(); }
-    if (act === 'resetAll') { if (window.confirm('入力・設定をすべて初期化します。よろしいですか？')) { rtw.clear(); S = defaultState(); proxyInfo = null; LIVE.cache = { out: null, ret: null }; LIVE.results = null; LIVE.status = 'idle'; save(); render(); } }
+    if (act === 'resetAll') { if (window.confirm('入力・設定をすべて初期化します。よろしいですか？')) { rtw.clear(); jal.clear(); S = defaultState(); proxyInfo = null; LIVE.cache = { out: null, ret: null }; LIVE.results = null; LIVE.status = 'idle'; save(); render(); } }
   });
 
   // Legacy credential links are discarded, never imported or generated.
@@ -885,10 +898,11 @@
       history.replaceState(null, '', location.pathname);
       S.tab = 'tips';
       flashMsg = 'URLに含まれる接続情報は取り込みません。設定画面から入力してください。';
-    } else if (h === 'rtw') { S.tab = 'rtw'; save(); }
+    } else if (h === 'rtw' || h === 'jal') { S.tab = h; save(); }
     else if (h === 'settings') { S.tab = 'tips'; save(); }
   }
   app.addEventListener('submit', async e => {
+    if(e.target.id==='jd-form') { e.preventDefault(); return jal.search(); }
     if (e.target.id !== 'loginForm') return;
     e.preventDefault();
     if (loginBusy) return;
@@ -900,7 +914,7 @@
     await probeProxy();
     loginBusy = false;
     if (!needsLogin()) {
-      S.tab = location.hash === '#rtw' ? 'rtw' : 'quick'; save(); history.replaceState(null, '', location.pathname + (S.tab === 'rtw' ? '#rtw' : '')); flashMsg = null;
+      S.tab = location.hash === '#rtw' ? 'rtw' : location.hash === '#jal' ? 'jal' : 'quick'; save(); history.replaceState(null, '', location.pathname + (S.tab === 'rtw' ? '#rtw' : S.tab === 'jal' ? '#jal' : '')); flashMsg = null;
     } else {
       delete S.settings.proxyToken; save();
       loginError = proxyInfo && proxyInfo.status === 401 ? '合言葉が違うか、変更されています。新しい合言葉を入力してください。' : '接続を確認できませんでした。通信環境を確認して、もう一度お試しください。';
@@ -908,7 +922,7 @@
     render();
   });
   applyHash();
-  window.addEventListener('hashchange', () => { if (location.hash === '#rtw' || location.hash === '#settings' || /(?:key|token|api_key)=/i.test(location.hash)) { applyHash(); render(); } });
+  window.addEventListener('hashchange', () => { if (location.hash === '#jal' || location.hash === '#rtw' || location.hash === '#settings' || /(?:key|token|api_key)=/i.test(location.hash)) { applyHash(); render(); } });
   loginBusy = !isLocalHost && !!S.settings.proxyToken;
   render();
   if (isLocalHost || S.settings.proxyToken) probeProxy().then(() => { loginBusy = false; if (!isLocalHost && needsLogin()) { loginError = proxyInfo && proxyInfo.status === 401 ? '合言葉が変更されています。新しい合言葉を入力してください。' : '接続できませんでした。合言葉を入力して再試行してください。'; delete S.settings.proxyToken; save(); } render(); });

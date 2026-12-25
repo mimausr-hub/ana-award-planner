@@ -4,7 +4,19 @@
   'use strict';
   const E = window.AWARD_EVIDENCE, R = window.RTW_ENGINE;
   const sources = window.AWARD_DATA.seatsSources.ow.split(',').filter(s => !['jal','alaska','qatar'].includes(s)).join(',');
-  const asia = 'KIX,HND,HKG,ICN,KUL,SIN,BKK,HKT,SGN,HAN,MNL,CGK,DPS,TPE,PEK,PKX,PVG,CAN,CMB,DEL,BOM,BLR,MAA,HYD';
+  const abroad = 'HKG,ICN,KUL,SIN,BKK,HKT,SGN,HAN,MNL,CGK,DPS,TPE,PEK,PKX,PVG,CAN,CMB,DEL,BOM,BLR,MAA,HYD';
+  const pacific = 'HNL,SEA,LAX,SFO,ORD,DFW,JFK,YVR,BOS';
+  const regional = a => R.japan.includes(a) && a!=='HND' && a!=='NRT';
+  const domestic = l => l.fn.startsWith('JL') && ((regional(l.o) && l.d==='HND') || (l.o==='HND' && regional(l.d)));
+  const isReturn = l => R.america.includes(l.o) && R.japan.includes(l.d);
+  // Tokyo (TYO) accepts either airport as a trip endpoint. Connections never change airports.
+  function gateways(code) {
+    const ports=R.airports(code);
+    if (!ports.length) throw new Error('日本の発着空港を選んでください。');
+    return regional(code) ? [...ports,'HND'] : ports;
+  }
+  const asiaFor = (origin='KIX') => gateways(origin).join(',')+','+abroad;
+  const asia = asiaFor();
   const europe = 'LHR,AMS,CDG,FRA,MUC,MXP,FCO,BRU,HEL,MAD,BCN,VIE,ZRH,CPH,ARN,OSL,DUB,MAN,BER,PRG,VCE,ATH,WAW,LIS,BUD';
   const day = (date,n) => new Date(Date.parse(date+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
   const route = l => [l.o,l.d,l.date,l.fn,l.cabin,l.dep.slice(0,19),l.arr.slice(0,19)].join('|');
@@ -31,10 +43,10 @@
   function eligible(legs,age,allowReturn=false,now=Date.now()) {
     const result=[];
     for (const l of legs) {
-      if (l.cabin!=='C' && !(l.cabin==='Y' && l.o==='KIX' && l.d==='HND' && l.fn.startsWith('JL'))) continue;
+      if (l.cabin!=='C' && !(l.cabin==='Y' && domestic(l))) continue;
       const observations=l.observations.filter(v=>v.source!=='jal' && E.shared(l,v.source,true));
       const referenceOnly=!observations.some(v=>v.seats>=1 && (E.hours(v.upd,now)??Infinity)<=age);
-      const refs=allowReturn && l.fn.startsWith('AS') && l.d==='KIX' ? l.observations.filter(v=>v.source==='alaska') : [];
+      const refs=allowReturn && l.fn.startsWith('AS') && isReturn(l) ? l.observations.filter(v=>v.source==='alaska') : [];
       const a=E.assess({...l,observations:referenceOnly?refs:observations},1,true,now);
       if (a.enough && a.h!==null && a.h<=age && !a.conflict) result.push({...a.selected,h:a.h,referenceOnly});
     }
@@ -56,12 +68,14 @@
       if (page===2 || !reply.data.length) { signal.partial=true; return; }
     }
   }
-  async function scan(request,start,end,log,signal,show) {
+  async function scan(request,start,end,log,signal,show,{origin='KIX',destination=origin}={}) {
+    const from=asiaFor(origin);
+    gateways(destination);
     const raw=[], meta=[];
     // Keep aircraft evidence separate until all sources have been checked for conflicts.
     const report=()=>show(enrich(E.normalize(raw),[...raw,...meta].flatMap(row=>E.normalize([row]))));
     try {
-      for (const spec of [group('アジア → ドーハ',asia,'DOH'),group('ドーハ → 欧州','DOH',europe)]) {
+      for (const spec of [group('アジア → ドーハ',from,'DOH'),group('ドーハ → 欧州','DOH',europe)]) {
         await read(request,spec,start,end,log,raw,signal);
         report();
       }
@@ -76,25 +90,38 @@
       }
     } finally { report(); }
   }
-  async function connect(request,anchor,span,start,end,log,signal,show) {
+  async function connect(request,anchor,span,start,end,log,signal,show,{origin='KIX',destination=origin,inbound=[]}={}) {
     const raw=[];
+    const from=gateways(origin), home=gateways(destination).join(',');
+    const starts=R.airports(origin).join(',');
     const before=[start,day(anchor.date,-Math.min(10,span-1))].sort().pop();
     const after=[end,day(anchor.date,Math.min(25,span-1))].sort()[0];
     const out=anchor.d==='DOH' ? anchor.o : 'KUL,HKG,SIN,BKK,ICN,CMB';
-    const eu=anchor.o==='DOH' ? anchor.d : 'LHR,AMS,CDG,HEL,MAD';
+    const eu=anchor.o==='DOH' ? [anchor.d] : ['AMS'];
+    const jpAnchor=R.japan.includes(out);
+    if (jpAnchor && !from.includes(out)) throw new Error('選択した出発地から接続できない起点便です。');
+    const viaHaneda=regional(origin) && (out==='HND' || (anchor.o==='DOH' &&
+      inbound.some(l=>l.o==='HND' && l.d==='DOH' && l.date>=before && l.date<=anchor.date)));
     const readLeg=(s,a,b,c)=>read(request,s,a,b,log,raw,signal,c);
     try {
-      await readLeg(group('太平洋線の提携枠','HNL,SEA,LAX','KIX'),anchor.date,after);
-      await readLeg(group('アラスカ航空の自社枠（参考）','SEA,HNL','KIX','alaska'),anchor.date,after);
-      if (out==='HND') {
-        await readLeg(group('羽田への国内線','KIX','HND'),before,anchor.date,'economy,business');
-      } else if(out!=='KIX') {
-        await readLeg(group('関空 → アジア','KIX',[...new Set(['HKG','KUL',...out.split(',')])].join(',')),before,anchor.date);
+      await readLeg(group('太平洋線の提携枠',pacific,home),anchor.date,after);
+      await readLeg(group('アラスカ航空の自社枠（参考）','SEA,HNL',home,'alaska'),anchor.date,after);
+      const returns=E.normalize(raw).filter(l=>isReturn(l) && l.cabin==='C');
+      if (regional(destination) && returns.some(l=>l.d==='HND')) {
+        await readLeg(group('羽田からの国内線','HND',destination),anchor.date,after,'economy,business');
+      }
+      if (viaHaneda) {
+        await readLeg(group('羽田への国内線',origin,'HND'),before,anchor.date,'economy,business');
+      }
+      if (!jpAnchor) {
+        await readLeg(group(origin+' → アジア',starts,[...new Set(['HKG','KUL',...out.split(',')])].join(',')),before,anchor.date);
         await readLeg(group('アジア内の接続','HKG,KUL',out),before,anchor.date);
       }
-      await readLeg(group('欧州 → 北米',[...new Set([eu,'LHR','MAD','CDG','HEL','DUB'])].join(','),'JFK,BOS,ORD,PHL,DFW,SFO,LAX,SEA'),anchor.date,after);
-      await readLeg(group('北米内の接続','JFK,BOS,ORD,PHL,DFW,SFO,LAX,SEA,PHX','SFO,LAX,SEA,HNL,PHX'),anchor.date,after);
+      const atlantic='JFK,BOS,ORD,PHL,DFW,SFO,LAX,SEA,YVR';
+      const domesticDests=[...new Set(['SFO','LAX','SEA','HNL','PHX',...returns.map(l=>l.o)])].join(',');
+      await readLeg(group('欧州 → 北米',[...new Set([...eu,'LHR','MAD','CDG','HEL','DUB'])].join(','),atlantic),anchor.date,after);
+      await readLeg(group('北米内の接続',atlantic+',PHX',domesticDests),anchor.date,after);
     } finally { show(E.normalize(raw),before,after); }
   }
-  window.RTW_SEARCH={scan,eligible,enrich,connect,day,asia,europe};
+  window.RTW_SEARCH={scan,eligible,enrich,connect,day,asia,asiaFor,europe,pacific,isReturn};
 })();
