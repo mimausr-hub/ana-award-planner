@@ -269,3 +269,28 @@ table.legs .srcs { white-space: normal; max-width: 200px; }
 .search-guide p { line-height: 1.7; }
 .source-links { font-size: 12px; }
 table.sum td .grade { white-space: normal; max-width: 260px; }
+
+/* JAL world trip */
+.rtw-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; font-size:13px; color:var(--primary-strong); font-weight:700 }
+.rtw-head h2 { font-size:21px; color:var(--text); margin:2px 0 0 }
+.rtw .row, .rtw summary { font-size:13px; margin:10px 0 }
+.rtw .row h2 { margin:0 auto 0 0 }
+.rtw .row label.f { flex-direction:row; align-items:center; white-space:nowrap }
+.rtw a { color:var(--primary-strong); text-underline-offset:3px }
+.rtw summary { cursor:pointer; font-weight:600 }
+.rtw section,.rtw-path { scroll-margin-top:116px }
+.rtw-flight { display:grid; grid-template-columns:minmax(0,2fr) minmax(135px,1fr) 150px auto; align-items:center; gap:10px; padding:14px 0; border-top:1px solid var(--border); font-size:14px; font-variant-numeric:tabular-nums }
+.rtw-flag,.rtw-caution { font-size:12px; padding:3px 6px; border-radius:5px; background:var(--primary-soft); color:var(--primary-strong) }
+.rtw-caution, .rtw-weak { background:var(--warn-soft); color:var(--warn) }
+.rtw .rtw-source { font-size:13px }
+.rtw .rtw-path { padding:6px 12px; margin:12px 0 0; border-radius:12px; border:1px solid var(--border) }
+.rtw button:disabled { opacity:.6; cursor:wait }
+@media(max-width:740px){
+  .rtw-flight { grid-template-columns:minmax(0,1fr) auto }
+  .rtw-flight>div:first-child { grid-column:1/-1 }
+  .rtw-flight label { max-width:136px }
+  .rtw-flight button { grid-column:1/-1 }
+  .rtw .grid { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .rtw input[type=date] { min-width:0 }
+}
+@media(prefers-color-scheme:dark){.rtw button.btn.primary{color:var(--bg)}}

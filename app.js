@@ -13,7 +13,7 @@
     settings: {}, chartOverride: null
   });
   let S = load();
-  if (!['quick', 'tips'].includes(S.tab)) S.tab = 'quick'; // 旧版のタブ名が残っていたら戻す
+  if (!['quick', 'rtw', 'tips'].includes(S.tab)) S.tab = 'quick'; // 旧版のタブ名が残っていたら戻す
   if (S.settings.authVersion !== 2) { delete S.settings.proxyToken; delete S.settings.seatsKey; S.settings.authVersion = 2; save(); }
   S._cal = null; // カレンダーの開閉状態は再読込で閉じる
   function load() {
@@ -829,12 +829,16 @@
       <div role="alert" aria-live="polite">${loginError ? msg('err', loginError) : ''}${flashMsg ? msg('info', flashMsg) : ''}</div></section>`;
   }
   // ---------- render ----------
-  const TABS = [['quick', '探す'], ['tips', '設定']];
+  const TABS = [['quick', '探す'], ['rtw', 'JAL世界一周'], ['tips', '設定']];
+  const rtw = window.RTW_UI.create({
+    esc, todayISO, apiStatus, name: a => n(cityOfAp(a)), render: () => { if (S.tab === 'rtw') render(); },
+    request: params => { countApiCall(); return apiFetchOnce(new URLSearchParams(params).toString()); }
+  });
   function render() {
     const tabs = needsLogin() ? [] : TABS;
     document.getElementById('tabs').innerHTML = tabs.map(([k, l]) => `<button data-tab="${k}" class="${S.tab === k ? 'active' : ''}">${l}</button>`).join('');
     const app = document.getElementById('app');
-    app.innerHTML = needsLogin() ? renderLogin() : ({ quick: renderQuick, tips: renderSettings }[S.tab] || renderQuick)();
+    app.innerHTML = needsLogin() ? renderLogin() : ({ quick: renderQuick, rtw: rtw.view, tips: renderSettings }[S.tab] || renderQuick)();
     if (LIVE.status === 'running') app.querySelectorAll('input, select, button').forEach(el => { el.disabled = true; });
   }
 
@@ -842,10 +846,11 @@
   function applyHelp() { document.body.classList.toggle('showhelp', !!S.settings.showHelp); if (helpBtn) { helpBtn.textContent = S.settings.showHelp ? '説明を隠す' : '説明を表示'; helpBtn.classList.toggle('on', !!S.settings.showHelp); } }
   if (helpBtn) helpBtn.addEventListener('click', () => { S.settings.showHelp = !S.settings.showHelp; save(); applyHelp(); });
   applyHelp();
-  document.getElementById('tabs').addEventListener('click', e => { const b = e.target.closest('button[data-tab]'); if (!b) return; S.tab = b.dataset.tab; save(); history.replaceState(null, '', location.pathname + (S.tab === 'tips' ? '#settings' : '')); render(); });
+  document.getElementById('tabs').addEventListener('click', e => { const b = e.target.closest('button[data-tab]'); if (!b) return; S.tab = b.dataset.tab; save(); history.replaceState(null, '', location.pathname + (S.tab === 'tips' ? '#settings' : S.tab === 'rtw' ? '#rtw' : '')); render(); });
   const app = document.getElementById('app');
   app.addEventListener('change', e => {
     flashMsg = null;
+    if (e.target.dataset.rtw) { rtw.change(e.target); return; }
     const k = e.target.dataset.k; if (!k) return;
     let val = e.target.value;
     if (e.target.type === 'number') val = Math.max(Number(e.target.min), Math.min(Number(e.target.max), Math.round(Number(val) || Number(e.target.min))));
@@ -854,6 +859,7 @@
     if (k === 'settings.proxyUrl' || k === 'settings.proxyToken' || k === 'settings.seatsKey') probeProxy().then(() => render());
   });
   app.addEventListener('click', e => {
+    const action = e.target.closest('[data-world]'); if (action) { rtw.click(action.dataset); return; }
     const b = e.target.closest('[data-act]'); if (!b) return;
     flashMsg = null;
     const act = b.dataset.act;
@@ -865,10 +871,10 @@
     if (act.startsWith('calclear:')) { const key = act.slice(9); delete S.dates[key]; LIVE.results = null; LIVE.status = 'idle'; LIVE.log = []; S._cal = null; save(); render(); return; }
     if (act === 'saveChart') { const m = document.getElementById('chartMsg'); try { const o = JSON.parse(document.getElementById('chartJson').value); if (!o.partnerChart || !o.anaChart) throw new Error('partnerChart と anaChart が必要です'); o.rulesVersion = 2; o.partnerCityOverride = o.partnerCityOverride || {}; o.anaSeasons = o.anaSeasons || D.anaSeasons; o.anaFuel = o.anaFuel || D.anaFuel; o.jalChart = o.jalChart || D.jalChart; S.chartOverride = o; save(); m.innerHTML = msg('ok', '保存しました。'); } catch (err) { m.innerHTML = msg('err', 'JSONエラー: ' + err.message); } }
     if (act === 'openSettings') { S.tab = 'tips'; history.replaceState(null, '', location.pathname + '#settings'); save(); render(); return; }
-    if (act === 'forgetConnection') { loginError = ''; loginBusy = false; delete S.settings.proxyToken; delete S.settings.seatsKey; proxyInfo = null; LIVE.cache = { out: null, ret: null }; save(); render(); return; }
+    if (act === 'forgetConnection') { rtw.clear(); loginError = ''; loginBusy = false; delete S.settings.proxyToken; delete S.settings.seatsKey; proxyInfo = null; LIVE.cache = { out: null, ret: null }; save(); render(); return; }
     if (act === 'copyShare') { const url = location.origin + location.pathname; (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(() => { b.textContent = 'コピーしました'; }).catch(() => { window.prompt('このURLをコピーしてください', url); }); return; }
     if (act === 'resetChart') { S.chartOverride = null; save(); render(); }
-    if (act === 'resetAll') { if (window.confirm('入力・設定をすべて初期化します。よろしいですか？')) { S = defaultState(); proxyInfo = null; LIVE.cache = { out: null, ret: null }; LIVE.results = null; LIVE.status = 'idle'; save(); render(); } }
+    if (act === 'resetAll') { if (window.confirm('入力・設定をすべて初期化します。よろしいですか？')) { rtw.clear(); S = defaultState(); proxyInfo = null; LIVE.cache = { out: null, ret: null }; LIVE.results = null; LIVE.status = 'idle'; save(); render(); } }
   });
 
   // Legacy credential links are discarded, never imported or generated.
@@ -879,7 +885,8 @@
       history.replaceState(null, '', location.pathname);
       S.tab = 'tips';
       flashMsg = 'URLに含まれる接続情報は取り込みません。設定画面から入力してください。';
-    } else if (h === 'settings') { S.tab = 'tips'; save(); }
+    } else if (h === 'rtw') { S.tab = 'rtw'; save(); }
+    else if (h === 'settings') { S.tab = 'tips'; save(); }
   }
   app.addEventListener('submit', async e => {
     if (e.target.id !== 'loginForm') return;
@@ -893,7 +900,7 @@
     await probeProxy();
     loginBusy = false;
     if (!needsLogin()) {
-      S.tab = 'quick'; save(); history.replaceState(null, '', location.pathname); flashMsg = null;
+      S.tab = location.hash === '#rtw' ? 'rtw' : 'quick'; save(); history.replaceState(null, '', location.pathname + (S.tab === 'rtw' ? '#rtw' : '')); flashMsg = null;
     } else {
       delete S.settings.proxyToken; save();
       loginError = proxyInfo && proxyInfo.status === 401 ? '合言葉が違うか、変更されています。新しい合言葉を入力してください。' : '接続を確認できませんでした。通信環境を確認して、もう一度お試しください。';
@@ -901,7 +908,7 @@
     render();
   });
   applyHash();
-  window.addEventListener('hashchange', () => { if (location.hash === '#settings' || /(?:key|token|api_key)=/i.test(location.hash)) { applyHash(); render(); } });
+  window.addEventListener('hashchange', () => { if (location.hash === '#rtw' || location.hash === '#settings' || /(?:key|token|api_key)=/i.test(location.hash)) { applyHash(); render(); } });
   loginBusy = !isLocalHost && !!S.settings.proxyToken;
   render();
   if (isLocalHost || S.settings.proxyToken) probeProxy().then(() => { loginBusy = false; if (!isLocalHost && needsLogin()) { loginError = proxyInfo && proxyInfo.status === 401 ? '合言葉が変更されています。新しい合言葉を入力してください。' : '接続できませんでした。合言葉を入力して再試行してください。'; delete S.settings.proxyToken; save(); } render(); });
